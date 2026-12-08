@@ -36,6 +36,10 @@ const DEFAULT_SETTINGS = {
   geminiModel: "gemini-flash-latest",
   familyWishes: "Geen varkensvlees (ook geen spek, ham of rookworst van varken).",
   store: "ALBERT_HEIJN",
+  // Albert Heijn via Home Assistant (integratie HA Appie)
+  haUrl: "",
+  haToken: "",
+  haEntity: "todo.ha_appie_boodschappenlijst",
   defaultPersons: 4,
   staples: DEFAULT_STAPLES,
   pantryBasics: DEFAULT_PANTRY,

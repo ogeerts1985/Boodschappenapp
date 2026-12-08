@@ -5,6 +5,7 @@ import {
 } from "./logic.js";
 import { TAGS, STORES, DEFAULT_STAPLES, DEFAULT_PANTRY, load, save, allRecipes } from "./store.js";
 import { aiFor, aiName, AiError, productForBarcode, DEFAULT_GEMINI_MODEL } from "./ai.js";
+import { sendToAhList, testConnection, HaError, DEFAULT_HA_ENTITY } from "./homeassistant.js";
 
 let data = load();
 const ui = {
@@ -78,8 +79,9 @@ async function withBusy(message, task) {
   try {
     return await task();
   } catch (e) {
-    toast(e instanceof AiError ? e.message : "Er ging iets mis. Probeer het opnieuw.");
-    if (!(e instanceof AiError)) console.error(e);
+    const known = e instanceof AiError || e instanceof HaError;
+    toast(known ? e.message : "Er ging iets mis. Probeer het opnieuw.");
+    if (!known) console.error(e);
     return null;
   } finally {
     close();
@@ -638,10 +640,16 @@ function renderShopping(main) {
   if (open.length) {
     main.append(h("div.section-title", `Te halen (${open.length})`));
     open.forEach((i) => main.append(itemRow(i)));
+    if (data.settings.store === "ALBERT_HEIJN" && data.settings.haUrl && data.settings.haToken) {
+      main.append(h("button.btn.block", { style: "margin-top:10px", onclick: pushToAh }, "🛒 Zet op mijn AH-lijst"));
+    }
     main.append(h("div.row.wrap", { style: "margin-top:10px" },
       h("button.btn.secondary", { onclick: () => copy(listText(data.shopping), "Lijst gekopieerd") }, "📋 Kopieer"),
       h("button.btn.secondary", { onclick: shareList }, "📤 Deel"),
       h("button.btn.outline.grow", { onclick: openStore }, `Open ${store} ↗`)));
+    if (data.settings.store === "ALBERT_HEIJN" && !(data.settings.haUrl && data.settings.haToken)) {
+      main.append(h("p.muted.small", "Wil je de lijst direct in je AH-app? Dat kan via Home Assistant: zie Instellingen."));
+    }
     main.append(h("p.muted.small", `Tip: met 🔍 gaat de productnaam naar het klembord en opent ${store}; plak hem in het zoekveld.`));
   }
   if (done.length) {
@@ -673,7 +681,8 @@ function renderSettings(main) {
       h("button.iconbtn", { type: "button", "aria-label": "Toon of verberg", onclick: (e) => { e.preventDefault(); input.type = input.type === "password" ? "text" : "password"; } }, "👁")));
   };
 
-  main.append(card(h("div.section-title", "Winkel"), radio("store", STORES, s.store, (k) => set("store", k))));
+  main.append(card(h("div.section-title", "Winkel"), radio("store", STORES, s.store, (k) => set("store", k, true))));
+  if (s.store === "ALBERT_HEIJN") main.append(haCard(s, set, keyField));
   main.append(card(h("div.row", h("span.grow", "Standaard aantal personen"), stepper(s.defaultPersons, 1, 20, (v) => set("defaultPersons", v)))));
 
   const aiCard = card(h("div.section-title", "AI voor foto's en recepten"),
@@ -735,12 +744,12 @@ function editableList(title, key, defaults) {
 }
 
 function exportData() {
-  const copyData = { ...data, settings: { ...data.settings, apiKey: "", geminiApiKey: "" } };
+  const copyData = { ...data, settings: { ...data.settings, apiKey: "", geminiApiKey: "", haToken: "" } };
   const blob = new Blob([JSON.stringify(copyData, null, 1)], { type: "application/json" });
   const a = h("a", { href: URL.createObjectURL(blob), download: `boodschappen-${new Date().toISOString().slice(0, 10)}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast("Reservekopie gemaakt (zonder API-sleutels)");
+  toast("Reservekopie gemaakt (zonder sleutels en token)");
 }
 
 function importData() {
@@ -749,7 +758,7 @@ function importData() {
     try {
       const parsed = JSON.parse(await input.files[0].text());
       if (!Array.isArray(parsed.inventory) || !Array.isArray(parsed.shopping)) throw new Error("ongeldig");
-      const keys = { apiKey: data.settings.apiKey, geminiApiKey: data.settings.geminiApiKey };
+      const keys = { apiKey: data.settings.apiKey, geminiApiKey: data.settings.geminiApiKey, haToken: data.settings.haToken };
       localStorage.setItem("boodschappen-v1", JSON.stringify(parsed));
       data = load();
       data.settings = { ...data.settings, ...keys };
@@ -761,6 +770,43 @@ function importData() {
     }
   });
   input.click();
+}
+
+// ---------------- Albert Heijn via Home Assistant ----------------
+
+async function pushToAh() {
+  const open = data.shopping.filter((i) => !i.checked);
+  if (!open.length) return;
+  const result = await withBusy("Boodschappen naar je AH-lijst sturen…", () => sendToAhList(data.settings, open, matches));
+  if (!result) return;
+  const { added, skipped } = result;
+  toast(added.length
+    ? `${added.length} op je AH-lijst gezet${skipped.length ? `, ${skipped.length} stonden er al op` : ""}. Open de AH-app om te bestellen.`
+    : "Alles stond al op je AH-lijst");
+}
+
+function haCard(s, set, keyField) {
+  const status = h("p.muted.small");
+  return h("div.card",
+    h("div.section-title", "Direct op je AH-lijst (via Home Assistant)"),
+    h("p.muted.small", "Werkt met de onofficiële Home Assistant-integratie HA Appie. Die kan stoppen met werken als Albert Heijn iets verandert. Laat het adres leeg om dit niet te gebruiken."),
+    h("label.field", h("span", "Adres van Home Assistant (https)"),
+      h("input", { type: "text", inputmode: "url", value: s.haUrl, placeholder: "https://xxxx.ui.nabu.casa", autocomplete: "off", spellcheck: "false", oninput: (e) => set("haUrl", e.target.value.trim()) })),
+    keyField("Token (lange-termijn-toegangstoken)", "haToken", "eyJ…"),
+    h("label.field", h("span", "Lijst in Home Assistant"),
+      h("input", { type: "text", value: s.haEntity, placeholder: DEFAULT_HA_ENTITY, spellcheck: "false", oninput: (e) => set("haEntity", e.target.value.trim() || DEFAULT_HA_ENTITY) })),
+    h("button.btn.secondary", {
+      onclick: async () => {
+        status.textContent = "Bezig…";
+        try {
+          const n = await testConnection(data.settings);
+          status.textContent = `✅ Verbonden. Er staan nu ${n} producten op je AH-lijst.`;
+        } catch (e) {
+          status.textContent = "❌ " + (e instanceof HaError ? e.message : "Er ging iets mis.");
+        }
+      },
+    }, "Verbinding testen"),
+    status);
 }
 
 // ---------------- Opbouw ----------------

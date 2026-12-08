@@ -1,8 +1,8 @@
 // Bewaart de app-bestanden zodat de app ook zonder internet opent.
 // Verhoog VERSION bij elke nieuwe versie van de app.
-const VERSION = "boodschappen-1";
+const VERSION = "boodschappen-2";
 const FILES = [
-  "./", "index.html", "css/app.css", "js/app.js", "js/logic.js", "js/store.js", "js/ai.js", "js/recipes.js",
+  "./", "index.html", "css/app.css", "js/app.js", "js/logic.js", "js/store.js", "js/ai.js", "js/homeassistant.js", "js/recipes.js",
   "vendor/anthropic.mjs", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
 ];
 
